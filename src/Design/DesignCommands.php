@@ -7,6 +7,7 @@ namespace SiteBuilder\Core\Design;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use SiteBuilder\Core\Appearance\AppearanceRuntime;
 use SiteBuilder\Core\Composition\CompositionResolver;
 use SiteBuilder\Core\Content\CanonicalJson;
 use SiteBuilder\Core\Content\Document;
@@ -51,13 +52,16 @@ final class DesignCommands
     {
         $page = Page::query()->findOrFail($pageId);
         $this->access->authorize($actor, 'update', $page);
+        $this->assertPageThemeEditable($page);
 
         return $this->operations->report($page->draft_content ?? new Document, $theme, $this->context($page));
     }
 
     public function setTheme(Authenticatable $actor, int $pageId, string $lease, int $version, ?ThemeIdentity $theme, bool $confirmation = false, ?HistoryContext $history = null): MutationResult
     {
-        return $this->mutate($actor, $pageId, $lease, $version, function ($document, $context) use ($theme, $confirmation) {
+        return $this->mutate($actor, $pageId, $lease, $version, function ($document, $context, Page $page) use ($theme, $confirmation) {
+            // Site publication can change the assignment without advancing the page version.
+            $this->assertPageThemeEditable($page);
             $report = $this->operations->report($document, $theme, $context);
             if (! $confirmation && (! $report->compatible || $report->changedDefaults !== [])) {
                 throw ValidationException::withMessages(['theme' => 'Review and confirm the theme compatibility/default changes before applying.']);
@@ -65,6 +69,13 @@ final class DesignCommands
 
             return $this->operations->setTheme($document, $theme, $context);
         }, $history);
+    }
+
+    private function assertPageThemeEditable(Page $page): void
+    {
+        if (app(AppearanceRuntime::class)->forPage($page) !== null) {
+            throw ValidationException::withMessages(['designTheme' => 'This page follows the site appearance. Choose Keep separate in Appearance and publish that change before switching the page theme.']);
+        }
     }
 
     private function context(Page $page): RenderContext
@@ -88,7 +99,7 @@ final class DesignCommands
             $before = $page->draft_content;
             $old = $before ?? new Document;
             $context = $this->context($page);
-            $next = $operation($old, $context);
+            $next = $operation($old, $context, $page);
             $this->features->assertPreserved($old, $next);
             $diagnostics = $this->validator->validate($next, context: $context);
             if (! $this->json->equals($old, $next)) {

@@ -1,5 +1,18 @@
 # Changelog
 
-## 0.5.0-rc.4 — staged
+## Upgrading to 0.5.0-rc.6
 
-Adds standalone photo albums, shareable publication URLs and a Photo album block that follows the latest publication. Also ships client review and scheduled publishing, staged page settings, recoverable page trash, multilingual SEO and language switching, redirect and missing-path reports, accessibility checks, and a keyboard focus fix for the gallery lightbox.
+This prerelease adds shared site appearance, optional WebP optimisation and more predictable editing. The appearance review handles page headers and footers separately and blocks a return to an unavailable original layout or region. The Design panel identifies inherited themes. Replacing a sample image clears its example sizes and sources while keeping custom entries. Album publication and rendering now batch media lookups.
+
+Use PHP 8.5 or later in the 8.x line and Laravel 13.46 or later in the 13.x line. The editor requires Filament 5.12.1 or later in the 5.x line and Livewire 4.4.9 or later in the 4.x line. Keep the packages you use on the same prerelease. For a site using all three, run this in a development checkout.
+
+```sh
+composer require gregsphotography/site-builder-core:0.5.0-rc.6 gregsphotography/site-builder-components:0.5.0-rc.6 gregsphotography/site-builder-filament:0.5.0-rc.6 --with-all-dependencies
+php artisan site-builder:install
+```
+
+- **Standard components** — Run `php artisan site-builder:components-install` to refresh assets. Add `--media` if you use the local media library or albums. WebP optimisation is optional and needs Imagick with WebP support.
+- **Site appearance** — To opt in, run `php artisan site-builder:appearance-install` and register a policy for `SiteBuilder\Core\Appearance\SiteAppearance` with `viewAny`, `update`, `publish` and `restore` abilities. Keep page and shared-part permissions in place. If using native backup with appearance data, enable both `site-builder.site_parts.exchange` and `site-builder.appearance.exchange` and restore into an empty compatible installation.
+- **Deployment** — Review and commit the dependency locks, published migrations and assets. Back up site data and media before deployment. Apply migrations with `php artisan migrate` and refresh editor assets with `php artisan filament:assets` where installed. Clear stale caches and restart long-running workers.
+
+Installing the schema leaves the current appearance unchanged. Preview and publish the site appearance explicitly. Approve only the shared regions you want to adopt. A page can keep its local footer while following the shared header, or the reverse.

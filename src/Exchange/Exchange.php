@@ -25,6 +25,11 @@ final class Exchange
 
     public function export(Connection $connection, string $namespace): Snapshot
     {
+        if ($connection->getSchemaBuilder()->hasTable('site_builder_appearances')
+            && ($connection->table('site_builder_appearances')->exists() || ($connection->getSchemaBuilder()->hasTable('site_builder_appearance_pages') && $connection->table('site_builder_appearance_pages')->exists()))
+            && ! array_key_exists('appearances', $this->schema->tables())) {
+            throw new InvalidArgumentException('Site appearance data exists. Enable both appearance.exchange and site_parts.exchange before exporting so the backup includes its complete graph.');
+        }
         $read = function () use ($connection, $namespace): Snapshot {
             $tables = [];
             foreach ($this->schema->tables() as $kind => $definition) {

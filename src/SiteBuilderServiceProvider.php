@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace SiteBuilder\Core;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\MigrationsEnded;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\ServiceProvider;
+use SiteBuilder\Core\Appearance\AppearanceCatalog;
 use SiteBuilder\Core\Clipboard\ClipboardServiceProvider;
 use SiteBuilder\Core\Commands\ExportCommand;
 use SiteBuilder\Core\Commands\ImportCommand;
@@ -67,6 +69,8 @@ final class SiteBuilderServiceProvider extends ServiceProvider
         $this->app->singleton(StartingPointRegistry::class);
         $this->app->singleton(SnapshotSourceRegistry::class);
         $this->app->singleton(DesignCatalog::class);
+        $this->app->singleton(AppearanceCatalog::class);
+        $this->app->scoped(Appearance\AppearanceRuntime::class);
         $this->app->singleton(CompositionResolver::class);
         $this->app->singleton(RenderFeatureRegistry::class, fn ($app): RenderFeatureRegistry => (new RenderFeatureRegistry($app->make(CanonicalJson::class)))->register($app->make(DesignRenderFeature::class))->register($app->make(CompositionRenderFeature::class)));
         $this->app->singleton(CanonicalJson::class);
@@ -88,6 +92,12 @@ final class SiteBuilderServiceProvider extends ServiceProvider
             if (config('site-builder.saved_sections.exchange', false)) {
                 SavedSectionExchange::register($schema, (bool) config('site-builder.saved_sections.preserve_actor_ownership', false));
             }
+            if (config('site-builder.appearance.exchange', false)) {
+                if (! config('site-builder.site_parts.exchange', false)) {
+                    throw new \InvalidArgumentException('Appearance exchange requires the complete site-part exchange graph.');
+                }
+                Appearance\AppearanceExchange::register($schema);
+            }
         });
         $this->app->singleton(LegacyDocuments::class);
         $this->app->bindIf(MediaResolver::class, PathMediaResolver::class);
@@ -105,6 +115,11 @@ final class SiteBuilderServiceProvider extends ServiceProvider
         foreach ([Models\Page::class, Models\PageSlug::class, SiteParts\SitePartRevision::class] as $model) {
             $model::observe(Discovery\DiscoveryObserver::class);
         }
+        $this->app['events']->listen(MigrationsEnded::class, function (): void {
+            if ($this->app->resolved(Appearance\AppearanceRuntime::class)) {
+                $this->app->make(Appearance\AppearanceRuntime::class)->clearAvailability();
+            }
+        });
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'site-builder');
         Blade::directive('siteBuilderAssets', fn (): string => '<?php echo app(\\SiteBuilder\\Core\\Rendering\\PublicAssets::class)->html(); ?>');
         $this->app->booted(function (): void {
@@ -114,11 +129,12 @@ final class SiteBuilderServiceProvider extends ServiceProvider
         });
         if ($this->app->runningInConsole()) {
             $this->callAfterResolving(Schedule::class, fn ($schedule) => $schedule->command('site-builder:publish-due')->everyMinute());
-            $this->commands([Publishing\PublishDueCommand::class, Discovery\DiscoveryInstallCommand::class, Discovery\DiscoveryRebuildCommand::class, Discovery\DiscoveryDoctorCommand::class, Commands\SetupCommand::class, Commands\DoctorCommand::class, Commands\CanonicalCheckCommand::class, InstallCommand::class, ExportCommand::class, ImportCommand::class, SavedSectionsInstallCommand::class, DraftHistory\InstallCommand::class, PruneCommand::class, SiteParts\InstallCommand::class, AuditCommand::class, SiteParts\PruneCommand::class]);
+            $this->commands([Publishing\PublishDueCommand::class, Discovery\DiscoveryInstallCommand::class, Discovery\DiscoveryRebuildCommand::class, Discovery\DiscoveryDoctorCommand::class, Commands\SetupCommand::class, Commands\DoctorCommand::class, Commands\CanonicalCheckCommand::class, InstallCommand::class, ExportCommand::class, ImportCommand::class, SavedSectionsInstallCommand::class, DraftHistory\InstallCommand::class, PruneCommand::class, SiteParts\InstallCommand::class, Appearance\InstallCommand::class, AuditCommand::class, SiteParts\PruneCommand::class]);
             $this->publishes([__DIR__.'/../config/site-builder.php' => config_path('site-builder.php')], 'site-builder-config');
             $this->publishesMigrations([__DIR__.'/../database/discovery-migrations' => database_path('migrations')], 'site-builder-discovery-migrations');
             $this->publishesMigrations([__DIR__.'/../database/migrations' => database_path('migrations')], 'site-builder-migrations');
             $this->publishesMigrations([__DIR__.'/../database/site-parts-migrations' => database_path('migrations')], 'site-builder-site-parts-migrations');
+            $this->publishesMigrations([__DIR__.'/../database/appearance-migrations' => database_path('migrations')], 'site-builder-appearance-migrations');
             $this->publishesMigrations([__DIR__.'/../database/history-migrations' => database_path('migrations')], 'site-builder-history-migrations');
             $this->publishesMigrations([__DIR__.'/../database/saved-sections-migrations' => database_path('migrations')], 'site-builder-saved-sections-migrations');
             $this->publishes([__DIR__.'/../resources/views' => resource_path('views/vendor/site-builder')], 'site-builder-views');

@@ -61,7 +61,7 @@ final class DocumentRenderer
         $html = $features->renderable($document, null, $context) ? $walk($roots) : '';
         if ($html !== '' && DesignData::payload($document->extensions) !== null) {
             $canvas = $design->resolve($document, null, $context);
-            $attributes = new ComponentAttributeBag(['data-site-builder-design' => '1', ...$canvas->attributes]);
+            $attributes = new ComponentAttributeBag(['data-site-builder-design' => '1', ...$canvas->attributes, ...($context->appearanceStyle ? ['style' => $context->appearanceStyle] : [])]);
             $html = '<div '.$attributes.'>'.$html.'</div>';
         }
 
@@ -133,7 +133,7 @@ final class DocumentRenderer
                 if ($entry->mounted && $entry->document !== $parentDocument) {
                     $canvas = $design->resolve($entry->presentationOwner ?? $entry->document, null, $context);
                     if ($canvas->attributes !== []) {
-                        $chunk = '<div '.new ComponentAttributeBag(['data-site-builder-global-mount' => $entry->address, ...$canvas->attributes]).'>'.$chunk.'</div>';
+                        $chunk = '<div '.new ComponentAttributeBag(['data-site-builder-global-mount' => $entry->address, ...$canvas->attributes, ...($context->appearanceStyle ? ['style' => $context->appearanceStyle] : [])]).'>'.$chunk.'</div>';
                     }
                 }
                 $html .= $chunk;
@@ -147,7 +147,7 @@ final class DocumentRenderer
         $body = $walk($roots, $document);
         $canvas = $design->resolve($document, null, $context);
         if ($body !== '' && $canvas->attributes !== []) {
-            $body = '<div '.new ComponentAttributeBag(['data-site-builder-design' => '1', ...$canvas->attributes]).'>'.$body.'</div>';
+            $body = '<div '.new ComponentAttributeBag(['data-site-builder-design' => '1', ...$canvas->attributes, ...($context->appearanceStyle ? ['style' => $context->appearanceStyle] : [])]).'>'.$body.'</div>';
         }
 
         $header = $resolution->header === null ? null : new HtmlString($walk($resolution->header));

@@ -12,6 +12,7 @@ return [
     'saved_sections' => ['exchange' => false, 'preserve_actor_ownership' => false],
     'documents' => ['max_depth' => 32, 'max_nodes' => 1000, 'max_bytes' => 2 * 1024 * 1024],
     'site_parts' => ['exchange' => false, 'preview_layout' => null, 'defaults' => []],
+    'appearance' => ['exchange' => false],
     'composition' => ['max_depth' => 32, 'max_nodes' => 1000, 'max_bytes' => 2 * 1024 * 1024, 'max_hops' => 8, 'max_revisions' => 128, 'max_mounts' => 256, 'max_structural_depth' => 4],
     'clipboard' => ['ttl_seconds' => 1800, 'snapshots_per_actor' => 10, 'bytes_per_actor' => 8 * 1024 * 1024, 'max_envelope_bytes' => 1024 * 1024],
     'history' => ['transitions' => 20, 'max_bytes' => 8 * 1024 * 1024, 'ttl_seconds' => 7200],

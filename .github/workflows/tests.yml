@@ -18,7 +18,7 @@ jobs:
         dependencies: [minimum, current]
     services:
       mysql:
-        image: mysql:8.4
+        image: ${{ matrix.database == 'mysql' && 'mirror.gcr.io/library/mysql:8.4' || '' }}
         env:
           MYSQL_DATABASE: site_builder_package_test
           MYSQL_ROOT_PASSWORD: testing
@@ -41,7 +41,7 @@ jobs:
           extensions: dom, fileinfo, gd, intl, mbstring, pdo_mysql, pdo_sqlite, zip
           tools: composer:v2
           coverage: none
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
       - name: Prepare disposable MySQL graph target
@@ -80,7 +80,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: testing
