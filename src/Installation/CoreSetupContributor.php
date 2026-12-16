@@ -60,7 +60,7 @@ final class CoreSetupContributor implements SetupContributor
     {
         $facts = $discovery->facts;
         $checks = [new DoctorCheck('runtime.php', PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 'pass' : 'unavailable', 'php-range', 'Supported PHP range is ^8.5.'),
-            new DoctorCheck('runtime.laravel', version_compare($facts['laravel'], '13.40.0', '>=') && version_compare($facts['laravel'], '14.0.0', '<') ? 'pass' : 'unavailable', 'laravel-range', 'Supported Laravel range is ^13.40.'),
+            new DoctorCheck('runtime.laravel', version_compare($facts['laravel'], '13.46.0', '>=') && version_compare($facts['laravel'], '14.0.0', '<') ? 'pass' : 'unavailable', 'laravel-range', 'Supported Laravel range is ^13.46.'),
             new DoctorCheck('packages.core', 'pass', 'core-installed', 'Core installation capabilities are registered.'), $this->inspection->layoutCheck($answers)];
         $locales = json_decode(json_encode(config('site-builder.locales')));
         $localeMatch = app(CanonicalJson::class)->equals($locales, $answers->get('locales'));

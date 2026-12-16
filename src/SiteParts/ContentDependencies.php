@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use SiteBuilder\Core\Appearance\AppearanceManager;
 use SiteBuilder\Core\Composition\CompositionData;
 use SiteBuilder\Core\Composition\CompositionResolver;
 use SiteBuilder\Core\Content\CanonicalJson;
@@ -121,6 +122,18 @@ final class ContentDependencies
     public function assertUnusedResource(string $resourceId): void
     {
         $uses = $this->authoritativeUses($resourceId);
+        $selected = $this->fresh(function (Connection $connection) use ($resourceId): bool {
+            if (! $connection->getSchemaBuilder()->hasTable('site_builder_appearances')) {
+                return false;
+            }
+            $raw = $connection->table('site_builder_appearances')->where('id', 1)->value('draft');
+            $draft = is_string($raw) ? json_decode($raw, true, flags: JSON_THROW_ON_ERROR) : [];
+
+            return in_array($resourceId, [$draft['header_id'] ?? null, $draft['footer_id'] ?? null], true);
+        });
+        if ($selected) {
+            throw ValidationException::withMessages(['sitePart' => 'This resource is selected in the site appearance draft and cannot be deleted.']);
+        }
         if ($uses !== []) {
             throw ValidationException::withMessages(['sitePart' => 'This resource has retained content/history references and cannot be deleted. Archive it or review its impact first.']);
         }
@@ -241,6 +254,18 @@ final class ContentDependencies
             }
             foreach ($connection->table('site_builder_site_part_revisions')->orderBy('id')->cursor() as $revision) {
                 $add('site-part-revision', $revision->id, 'published', $revision->sequence, SitePartPayload::decode($revision->payload)->validationDocument());
+            }
+        }
+        if ($connection->getSchemaBuilder()->hasTable('site_builder_appearance_revisions')) {
+            foreach ($connection->table('site_builder_appearance_revisions')->orderBy('sequence')->cursor() as $revision) {
+                $payload = json_decode($revision->payload, true, flags: JSON_THROW_ON_ERROR);
+                $add('appearance-revision', $revision->id, 'published', $revision->sequence, app(AppearanceManager::class)->dependencyDocument($payload));
+            }
+        }
+        if ($connection->getSchemaBuilder()->hasTable('site_builder_appearances')) {
+            foreach ($connection->table('site_builder_appearances')->cursor() as $appearance) {
+                $draft = json_decode($appearance->draft, true, flags: JSON_THROW_ON_ERROR);
+                $add('appearance', $appearance->id, 'draft', $appearance->write_version, app(AppearanceManager::class)->dependencyDocument(['header' => $draft['header_ref'] ?? null, 'footer' => $draft['footer_ref'] ?? null]));
             }
         }
         if ($connection->getSchemaBuilder()->hasTable('site_builder_saved_section_versions')) {

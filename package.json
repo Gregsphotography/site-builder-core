@@ -8,6 +8,6 @@
         "test": "node tools/check-canonical.mjs"
     },
     "devDependencies": {
-        "esbuild": "^0.25.0"
+        "esbuild": "^0.28.2"
     }
 }

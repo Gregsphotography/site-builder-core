@@ -9,6 +9,9 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use SiteBuilder\Core\Appearance\AppearanceManager;
+use SiteBuilder\Core\Appearance\AppearanceRuntime;
+use SiteBuilder\Core\Appearance\SiteAppearance;
 use SiteBuilder\Core\Components\ComponentRegistry;
 use SiteBuilder\Core\Composition\CompositionData;
 use SiteBuilder\Core\Composition\CompositionResolver;
@@ -47,6 +50,10 @@ final class PageCommands
     {
         return DB::transaction(function () use ($actor, $metadata, $slugs, $document): MutationResult {
             $this->access->authorize($actor, 'create', Page::class);
+            if (app(AppearanceRuntime::class)->available()) {
+                // Serialize creation with a site appearance publication before inserting a page.
+                SiteAppearance::query()->whereKey(1)->lockForUpdate()->first();
+            }
             $document = CompositionData::authoringDefaults($document ?? new Document);
             Validator::make($metadata, ['title' => ['required', 'string', 'max:255']])->validate();
             $this->metadata($metadata);
@@ -60,6 +67,7 @@ final class PageCommands
             $page->forceFill(['status' => 'draft', 'draft_content' => $document, 'write_version' => 0])->save();
             $this->slugs($page, $slugs);
             app(ContentDependencies::class)->syncPage($page);
+            app(AppearanceManager::class)->assignNewPage($page);
 
             return $this->result($page->fresh());
         }, 3);
@@ -84,8 +92,18 @@ final class PageCommands
             $this->metadata($metadata);
             $published = $page->publishedSettings();
             $draft = $page->draft_settings ?? $published;
-            if (array_key_exists('layout', $metadata) && $metadata['layout'] !== $draft->layout && $page->draft_content !== null) {
-                $this->validateDraftLayout($page, $metadata['layout']);
+            if (array_key_exists('layout', $metadata) && $metadata['layout'] !== $draft->layout) {
+                $appearanceRuntime = app(AppearanceRuntime::class);
+                if (($appearance = $appearanceRuntime->forPage($page)) !== null) {
+                    try {
+                        $appearanceRuntime->layout($metadata['layout'], $appearance);
+                    } catch (\InvalidArgumentException) {
+                        throw ValidationException::withMessages(['layout' => 'This page follows the site appearance. Choose a compatible layout or opt out in Appearance first.']);
+                    }
+                }
+                if ($page->draft_content !== null) {
+                    $this->validateDraftLayout($page, $metadata['layout']);
+                }
             }
             $urls = (array) $draft->slugs;
             foreach ($slugs ?? [] as $locale => $slug) {
@@ -146,7 +164,8 @@ final class PageCommands
         $this->validateSettingsSnapshot($settings);
         $slugs = (array) $settings->slugs;
         $context = new RenderContext($this->locales->default(), 'public', $page->id, $settings->layout);
-        $this->validator->validate($content ?? new Document, true, array_intersect($this->locales->all(), array_keys($slugs)), $context);
+        $locales = array_intersect($this->locales->all(), array_keys($slugs));
+        $this->validator->validate($content ?? new Document, true, $locales, $context);
         $live = $page->publishedSettings();
         $draft = $page->draft_settings ?? $live;
         if (! $this->json->equals($live, $settings)) {
@@ -156,6 +175,7 @@ final class PageCommands
             $page->unsetRelation('slugs');
             $page->fill(array_diff_key((array) $settings, ['slugs' => true]));
         }
+        app(AppearanceManager::class)->validatePagePublication($page, $content ?? new Document, $locales);
         $page->draft_settings = $this->json->equals($draft, $settings) ? null : $draft;
         $page->forceFill(['published_content' => $content, 'status' => 'published', 'published_at' => now(), 'published_from_version' => $fromVersion]);
         $identity = ActorIdentity::from($actor);
