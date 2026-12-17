@@ -14,7 +14,9 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use SiteBuilder\Core\Commands\SetupCommand;
 use SiteBuilder\Core\Content\CanonicalJson;
+use SiteBuilder\Core\Discovery\SearchController;
 use SiteBuilder\Core\Installation\CoreSetupContributor;
+use SiteBuilder\Core\Installation\DoctorCheck;
 use SiteBuilder\Core\Installation\SetupAnswers;
 use SiteBuilder\Core\Installation\SetupContribution;
 use SiteBuilder\Core\Installation\SetupFailure;
@@ -23,6 +25,8 @@ use SiteBuilder\Core\Installation\SetupInspection;
 use SiteBuilder\Core\Installation\SetupManager;
 use SiteBuilder\Core\Installation\SetupRegistry;
 use SiteBuilder\Core\Models\Page;
+use SiteBuilder\Core\Models\PageRedirect;
+use SiteBuilder\Core\Models\PageSlug;
 use SiteBuilder\Core\Tests\DatabaseTestCase;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -267,6 +271,68 @@ class SetupTest extends DatabaseTestCase
         Artisan::swap($kernel);
     }
 
+    public function test_doctor_reads_shared_release_ownership_without_granting_setup_write_access(): void
+    {
+        $release = $this->directory.'/releases/12345';
+        mkdir($release, 0700, true);
+        mkdir($this->directory.'/storage', 0700);
+        symlink($this->directory.'/storage', $release.'/storage');
+        $files = new SetupFilesystem($release);
+        app()->instance(SetupFilesystem::class, $files);
+        $manager = app(SetupManager::class);
+        $ownership = function () use ($manager): DoctorCheck {
+            $report = $manager->doctor($this->answers());
+            $this->assertStringNotContainsString($this->directory, json_encode($report));
+
+            return array_column($report['checks'], null, 'id')['installation.ownership'];
+        };
+
+        $this->assertSame('pass', $ownership()->status);
+        $this->assertSame([], File::files($this->directory.'/storage'));
+        $this->assertDirectoryDoesNotExist($this->directory.'/storage/app');
+        $files->write('config/site-builder.php', 'original', null);
+        $manifest = 'storage/app/site-builder/setup/owned-v1.json';
+        $this->files->state($manifest, ['format' => 'laravel-site-builder/setup-owned', 'version' => 1, 'files' => ['config/site-builder.php' => hash('sha256', 'original')]]);
+        $this->assertSame('pass', $ownership()->status);
+        $files->write('config/site-builder.php', 'edited', hash('sha256', 'original'));
+        $this->assertSame('owned-file-changed', $ownership()->code);
+        $before = $this->fingerprint();
+        foreach ([fn () => $manager->plan($this->answers()), fn () => $files->lock(), fn () => $files->state($manifest, [])] as $operation) {
+            try {
+                $operation();
+                $this->fail('Writable setup followed a storage link.');
+            } catch (SetupFailure $failure) {
+                $this->assertSame('symlink-conflict', $failure->reason);
+            }
+        }
+        $this->assertSame($before, $this->fingerprint());
+    }
+
+    public function test_doctor_rejects_redirected_and_nested_storage_links(): void
+    {
+        $release = $this->directory.'/releases/456';
+        mkdir($release, 0700, true);
+        mkdir($this->directory.'/storage', 0700);
+        mkdir($this->directory.'/elsewhere', 0700);
+        app()->instance(SetupFilesystem::class, new SetupFilesystem($release));
+        $manager = app(SetupManager::class);
+        foreach (['elsewhere', 'missing', 'storage'] as $destination) {
+            symlink($this->directory.'/'.$destination, $release.'/storage');
+            if ($destination === 'storage') {
+                symlink($this->directory.'/elsewhere', $this->directory.'/storage/app');
+            }
+            try {
+                $manager->doctor($this->answers());
+                $this->fail('Unexpected link accepted.');
+            } catch (SetupFailure $failure) {
+                $this->assertSame('symlink-conflict', $failure->reason);
+            } finally {
+                unlink($release.'/storage');
+            }
+        }
+        $this->assertSame([], File::files($this->directory.'/elsewhere'));
+    }
+
     public function test_symlink_escape_is_rejected_without_touching_target(): void
     {
         $outside = sys_get_temp_dir().'/site-builder-outside-'.bin2hex(random_bytes(8));
@@ -282,6 +348,71 @@ class SetupTest extends DatabaseTestCase
             unlink($this->directory.'/config');
             rmdir($outside);
         }
+    }
+
+    public function test_doctor_checks_the_installed_root_fallback_against_real_pages_and_redirects_only(): void
+    {
+        config(['site-builder.routes.prefix' => '', 'site-builder.locales' => [
+            'en' => ['label' => 'English', 'dir' => 'ltr'],
+            'fr' => ['label' => 'Français', 'dir' => 'ltr'],
+        ]]);
+        $manager = app(SetupManager::class);
+        $answers = $manager->installedAnswers();
+        $check = fn (): DoctorCheck => array_column($manager->doctor($answers)['checks'], null, 'id')['routes.public'];
+        $dispatch = function (): never {
+            $this->fail('Doctor must not dispatch host routes.');
+        };
+        Route::get('_site-builder/search/suggest', SearchController::class)->name('site-builder.search.suggest');
+        Route::get('admin/settings', $dispatch);
+        Route::post('contact/{locale}', $dispatch);
+        Route::get('fr/ancienne.html', $dispatch);
+        $page = PageSlug::factory()->create(['locale' => 'fr', 'slug' => 'produits']);
+        $this->assertSame('pass', $check()->status);
+        $this->assertSame('route-conflict', array_column($manager->plan($answers)->report['checks'], null, 'id')['routes.public']->code);
+        PageRedirect::factory()->create(['page_id' => $page->page_id, 'locale' => 'fr', 'from_slug' => 'ancienne.html']);
+        $this->assertSame('route-conflict', $check()->code);
+        $this->assertStringNotContainsString('ancienne.html', json_encode($check()));
+        PageRedirect::query()->delete();
+        Route::get('fr/{slug}', $dispatch);
+        $this->assertSame('route-conflict', $check()->code);
+        $this->assertDatabaseCount('site_builder_missing_paths', 0);
+        $this->assertSame([], $this->fingerprint());
+    }
+
+    public function test_root_diagnostic_keeps_reserved_names_and_a_shadowed_home_blocking(): void
+    {
+        config(['site-builder.routes.prefix' => '']);
+        $manager = app(SetupManager::class);
+        $check = fn (): DoctorCheck => array_column($manager->doctor($manager->installedAnswers())['checks'], null, 'id')['routes.public'];
+        Route::get('admin', fn () => 'admin')->name('site-builder.page');
+        $this->assertSame('route-conflict', $check()->code);
+        Route::get('admin', fn () => 'admin')->name('host.admin');
+        $this->assertSame('pass', $check()->status);
+        Route::get('/', fn () => 'home');
+        $this->assertSame('route-conflict', $check()->code);
+    }
+
+    public function test_root_diagnostic_never_claims_a_pass_when_it_cannot_read_redirects(): void
+    {
+        config(['site-builder.routes.prefix' => '']);
+        Schema::drop('site_builder_page_redirects');
+        $manager = app(SetupManager::class);
+        $checks = array_column($manager->doctor($manager->installedAnswers())['checks'], null, 'id');
+        $this->assertSame('unavailable', $checks['routes.public']->status);
+        $this->assertStringNotContainsString('site_builder_page_redirects', json_encode($checks['routes.public']));
+    }
+
+    public function test_only_doctor_accepts_a_host_probe_for_manual_runtime_registration(): void
+    {
+        $manager = app(SetupManager::class);
+        $answers = $manager->installedAnswers();
+        $registration = fn (array $report): DoctorCheck => array_column($report['checks'], null, 'id')['installation.manual-actions'];
+        $this->assertSame('action', $registration($manager->doctor($answers))->status);
+        app(SetupRegistry::class)->probe('installation.manual-actions', fn (): DoctorCheck => new DoctorCheck('installation.manual-actions', 'pass', 'host-active', 'Host registration verified.'));
+        $this->assertSame('host-active', $registration($manager->doctor($answers))->code);
+        $this->assertSame('action', $registration($manager->plan($answers)->report)->status);
+        $this->assertSame('action', $registration($manager->doctor($this->answers()))->status);
+        $this->assertSame([], $this->fingerprint());
     }
 
     public function test_route_patterns_and_reserved_names_are_blocking(): void

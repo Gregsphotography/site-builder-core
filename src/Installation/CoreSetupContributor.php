@@ -76,6 +76,11 @@ final class CoreSetupContributor implements SetupContributor
             $registered = array_values(array_filter($facts['routes'], fn ($route) => $route['name'] === $routeName && $this->inspection->builderRoute($route)));
             $routeMatches = $answers->get('routes.enabled') ? count($registered) === 1 && $registered[0]['uri'] === $expectedUri && in_array('GET', $registered[0]['methods'], true) : $registered === [];
             $match = $routeMatches && config('site-builder.routes.enabled', true) === $answers->get('routes.enabled') && config('site-builder.routes.'.$configKey, $name === 'public' ? '' : '_site-builder/preview') === $prefix;
+            if ($discovery->diagnosing && $name === 'public' && $prefix === '' && $match && $answers->get('routes.enabled') && $registered[0]['fallback']) {
+                $checks[] = $this->inspection->rootFallbackCheck($facts['routes']);
+
+                continue;
+            }
             $checks[] = new DoctorCheck('routes.'.$name, $overlap || ! $match ? 'action' : ($answers->get('routes.enabled') ? 'pass' : 'not-applicable'), $overlap ? 'route-conflict' : ($match ? 'routes-ready' : 'route-config-required'), $overlap ? 'An existing GET route or catch-all overlaps the selected builder subtree.' : 'Actual registered routes and configuration must match the explicit selection.', $overlap ? 'Choose a disjoint subtree or complete explicit manual route integration.' : ($match ? null : 'Merge reviewed route settings and rebuild cached routes explicitly.'));
         }
         $checks[] = new DoctorCheck('assets.core', $this->inspection->matchesAssets(__DIR__.'/../../resources/dist', 'public/vendor/site-builder') ? 'pass' : 'action', 'core-assets', 'Installed core compiled assets must be published.', 'Apply reviewed asset publication when hashes differ.');
@@ -87,7 +92,9 @@ final class CoreSetupContributor implements SetupContributor
         $guard = array_key_exists($answers->get('authorization.guard'), $facts['guards']);
         $checks[] = new DoctorCheck('auth.guard', $guard ? 'pass' : 'unavailable', $guard ? 'guard-ready' : 'guard-unavailable', 'The selected authentication guard must already exist.', $guard ? null : 'Select a configured host guard before setup.');
         $active = app()->bound('site-builder.setup.active');
-        $checks[] = new DoctorCheck('installation.manual-actions', $active ? 'pass' : 'action', $active ? 'provider-active' : 'provider-registration-required', $active ? 'Explicit setup runtime integration is active.' : 'Setup provider/runtime registration remains a host-owned step.', $active ? null : 'Register the generated provider in bootstrap/providers.php, or call SetupRuntime::boot() from an existing trusted provider.');
+        $manual = $discovery->diagnosing && $answers->get('registration.mode') === 'manual' && $answers->get('authorization.mode') === 'existing'
+            ? $this->registry->check('installation.manual-actions', $answers) : null;
+        $checks[] = $manual ?? new DoctorCheck('installation.manual-actions', $active ? 'pass' : 'action', $active ? 'provider-active' : 'provider-registration-required', $active ? 'Explicit setup runtime integration is active.' : 'Setup provider/runtime registration remains a host-owned step.', $active ? null : 'Register the generated provider in bootstrap/providers.php, or call SetupRuntime::boot() from an existing trusted provider.');
 
         return $checks;
     }

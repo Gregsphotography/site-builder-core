@@ -1,10 +1,10 @@
 # Installation
 
-After public indexing, explicitly require every needed prerelease package at 0.5.0-rc.6:
+After public indexing, explicitly require every needed prerelease package at 0.5.0-rc.7:
 
 ```sh
-composer require gregsphotography/site-builder-core:0.5.0-rc.6 gregsphotography/site-builder-components:0.5.0-rc.6
-# Add gregsphotography/site-builder-filament:0.5.0-rc.6 for an already installed authenticated Filament panel.
+composer require gregsphotography/site-builder-core:0.5.0-rc.7 gregsphotography/site-builder-components:0.5.0-rc.7
+# Add gregsphotography/site-builder-filament:0.5.0-rc.7 for an already installed authenticated Filament panel.
 cp vendor/gregsphotography/site-builder-core/resources/setup/public-v1.json builder-setup.json
 # Review the complete choices, then:
 php artisan site-builder:setup --answers=builder-setup.json --plan --json --no-interaction

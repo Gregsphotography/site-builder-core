@@ -67,18 +67,22 @@ final class SetupManager
 
     public function doctor(SetupAnswers $answers): array
     {
-        [$checks] = $this->checks($answers, $this->discover());
+        [$checks] = $this->checks($answers, $this->discover(), diagnosing: true);
         $report = ['format' => 'laravel-site-builder/doctor', 'version' => 1, 'profile' => $answers->get('profile'), 'status' => $this->readiness($checks), 'packages' => (object) $this->inspection->packages(), 'checks' => $checks];
         app(SetupArtifacts::class)->validate('doctor', json_decode(json_encode($report)));
 
         return $report;
     }
 
-    private function checks(SetupAnswers $answers, array $discovery): array
+    private function checks(SetupAnswers $answers, array $discovery, bool $diagnosing = false): array
     {
         $checks = [];
         foreach ($this->registry->all() as $id => $contributor) {
-            $checks = [...$checks, ...$contributor->checks($answers, $discovery[$id])];
+            $context = $discovery[$id];
+            if ($diagnosing) {
+                $context = new SetupDiscovery($context->facts, diagnosing: true);
+            }
+            $checks = [...$checks, ...$contributor->checks($answers, $context)];
         }
         foreach (['components' => in_array($answers->get('profile'), ['public', 'editor'], true) || $answers->get('storage.mode') === 'local-public', 'filament' => $answers->get('registration.panelId') !== null || $answers->get('profile') === 'editor'] as $id => $required) {
             if (! isset($discovery[$id])) {
@@ -88,7 +92,7 @@ final class SetupManager
                 }
             }
         }
-        $owned = $this->fs->owned();
+        $owned = $diagnosing ? $this->fs->inspectOwnership() : $this->fs->owned();
         $changed = array_any($owned, fn ($hash, $path) => $this->fs->hash($path) !== $hash);
         $checks[] = new DoctorCheck('installation.ownership', $changed ? 'action' : 'pass', $changed ? 'owned-file-changed' : 'ownership-consistent', $changed ? 'A previously generated file was changed outside setup.' : 'Setup ownership hashes are consistent.', $changed ? 'Preserve the host change and review a manual merge.' : null);
         if ($answers->get('features.savedSections')) {

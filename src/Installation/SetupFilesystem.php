@@ -92,7 +92,33 @@ class SetupFilesystem
 
     public function owned(): array
     {
-        $raw = $this->read('storage/app/site-builder/setup/owned-v1.json');
+        return $this->parseOwnership($this->read('storage/app/site-builder/setup/owned-v1.json'));
+    }
+
+    /** Only the read-only doctor can inspect a shared release manifest. */
+    public function inspectOwnership(): array
+    {
+        $link = $this->root.'/storage';
+        if (! is_link($link)) {
+            return $this->owned();
+        }
+
+        $releases = dirname($this->root);
+        $site = dirname($releases);
+        $storage = $site.'/storage';
+        if (basename($releases) !== 'releases' || ! is_dir($storage) || is_link($storage)
+            || realpath($link) !== $storage || realpath($storage) !== $storage) {
+            throw new SetupFailure('symlink-conflict', 'Only the shared storage directory of this release can be inspected.', 3);
+        }
+
+        $shared = new self($site);
+
+        return $this->parseOwnership($shared->read('storage/app/site-builder/setup/owned-v1.json'));
+    }
+
+    /** @return array<string, string> */
+    private function parseOwnership(?string $raw): array
+    {
         if ($raw === null) {
             return [];
         }

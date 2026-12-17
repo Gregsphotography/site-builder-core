@@ -5,16 +5,22 @@ declare(strict_types=1);
 namespace SiteBuilder\Core\Installation;
 
 use Composer\InstalledVersions;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use SiteBuilder\Core\Content\CanonicalJson;
+use SiteBuilder\Core\Discovery\SearchController;
 use SiteBuilder\Core\Models\Page;
 use SiteBuilder\Core\Publishing\ClientReviewController;
 use SiteBuilder\Core\Rendering\LayoutRegistry;
+use SiteBuilder\Core\Rendering\LocaleCatalog;
 use SiteBuilder\Core\Routing\PageController;
 use SiteBuilder\Core\Routing\PreviewController;
+use SiteBuilder\Core\Routing\RedirectPath;
 use SiteBuilder\Core\SiteParts\SitePart;
+use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 final class SetupInspection
 {
@@ -137,11 +143,54 @@ final class SetupInspection
         return true;
     }
 
+    /**
+     * Match only, without dispatching requests, running middleware or recording missing paths.
+     *
+     * @param  list<array{uri: string, name: ?string, action: string, methods: list<string>, domain: ?string, fallback: bool}>  $routes
+     */
+    public function rootFallbackCheck(array $routes): DoctorCheck
+    {
+        $conflict = new DoctorCheck('routes.public', 'action', 'route-conflict', 'A host route conflicts with the root fallback, a page URL or a redirect.', 'Check the sitemap, locale roots, page slugs, redirects and reserved route names.');
+        foreach ($routes as $route) {
+            if (! $this->builderRoute($route) && ($route['fallback'] || str_starts_with($route['name'] ?? '', 'site-builder.'))) {
+                return $conflict;
+            }
+        }
+
+        try {
+            $registered = Route::getRoutes();
+            $served = static function (string $path) use ($registered): bool {
+                $route = $registered->match(Request::create(url($path), 'GET'));
+
+                return $route->isFallback && $route->getName() === 'site-builder.page'
+                    && in_array($route->getActionName(), [PageController::class, PageController::class.'@__invoke'], true);
+            };
+            $locales = app(LocaleCatalog::class);
+            if (! $served('/sitemap.xml') || ! array_all($locales->all(), fn (string $locale): bool => $served(RedirectPath::forDisplay($locale, 'home')))) {
+                return $conflict;
+            }
+            foreach (['site_builder_page_slugs' => 'slug', 'site_builder_page_redirects' => 'from_slug'] as $table => $column) {
+                foreach (DB::table($table)->select('locale', $column)->cursor() as $row) {
+                    if (! $locales->has($row->locale) || ! $served(RedirectPath::forDisplay($row->locale, $row->{$column}))) {
+                        return $conflict;
+                    }
+                }
+            }
+        } catch (NotFoundHttpException|MethodNotAllowedHttpException) {
+            return $conflict;
+        } catch (\Throwable) {
+            return new DoctorCheck('routes.public', 'unavailable', 'route-inspection-unavailable', 'The installed page and redirect paths could not be checked.', 'Check the database, schema and application URL.');
+        }
+
+        return new DoctorCheck('routes.public', 'pass', 'root-fallback-ready', 'The root fallback serves the sitemap, locale roots and current page and redirect paths.');
+    }
+
     public function builderRoute(array $route): bool
     {
         $actions = match ($route['name'] ?? null) {
             'site-builder.page' => [PageController::class, PageController::class.'@__invoke'],
             'site-builder.preview' => [PreviewController::class, PreviewController::class.'@__invoke'],
+            'site-builder.search.suggest' => [SearchController::class, SearchController::class.'@__invoke'],
             'site-builder.review' => [ClientReviewController::class.'@show'],
             'site-builder.review.decide' => [ClientReviewController::class.'@decide'],
             'site-builder.review.preview' => [ClientReviewController::class.'@preview'],
