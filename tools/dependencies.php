@@ -8,7 +8,7 @@ if($mode==='minimum'){
  if(isset($manifest['require']['filament/filament'])){
   $catalog=['actions','filament','forms','infolists','notifications','query-builder','schemas','support','tables','widgets'];
   foreach($catalog as $package){$manifest['require']['filament/'.$package]='5.12.1';}
-  $manifest['require']['livewire/livewire']='4.4.9';
+  $manifest['require']['livewire/livewire']='4.4.14';
  }
 }
 // Resolve matching test dependencies from their public Git tags. Registry
